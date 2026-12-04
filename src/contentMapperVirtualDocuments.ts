@@ -658,7 +658,12 @@ class ContentMapperVirtualDocumentProvider implements vscode.FileSystemProvider,
             return ranges;
         };
         const addRanges = (target: vscode.Range[][], ranges: readonly vscode.Range[][], start: number) => {
-            ranges.forEach((kindRanges, kind) => target[start + kind]!.push(...kindRanges));
+            ranges.forEach((kindRanges, kind) => {
+                const targetRanges = target[start + kind]!;
+                for (const range of kindRanges) {
+                    targetRanges.push(range);
+                }
+            });
         };
 
         // The same document may be visible in several editor groups; decorate all of them.
