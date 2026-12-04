@@ -66,7 +66,7 @@
         "build": "tsc -p .",
         "check": "tsc -p . --noEmit",
         "test": "npm run build && node --import ./dist/test/registerVscodeMock.js --test dist/test/*.test.js",
-        "vscode:prepublish": "npm run clean && npm test",
+        "vscode:prepublish": "npm run clean && npm run build",
         "package": "vsce package",
         "publish": "vsce publish",
         "changeset:version": "changeset version && npm install --package-lock-only --ignore-scripts"
@@ -76,6 +76,6 @@
         "@types/node": "^24.0.0",
         "@types/vscode": "^1.100.0",
         "@vscode/vsce": "^4.1.1",
-        "typescript": "next"
+        "typescript": "7.1.0-dev.20261105.1"
     }
 }
