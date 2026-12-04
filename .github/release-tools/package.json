@@ -1,0 +1,8 @@
+{
+    "name": "release-tools",
+    "private": true,
+    "description": "Tools installed by the privileged publish job. Must not run project code.",
+    "dependencies": {
+        "@vscode/vsce": "4.1.1"
+    }
+}
