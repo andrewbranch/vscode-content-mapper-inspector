@@ -5,7 +5,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 7
+      default-days: 21
   - package-ecosystem: npm
     directories:
       - /
@@ -13,4 +13,4 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 28
+      default-days: 21
