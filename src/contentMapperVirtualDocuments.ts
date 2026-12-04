@@ -661,17 +661,24 @@ class ContentMapperVirtualDocumentProvider implements vscode.FileSystemProvider,
             ranges.forEach((kindRanges, kind) => target[start + kind]!.push(...kindRanges));
         };
 
-        this.highlightedMappings.clear();
-        for (const virtualEditor of vscode.window.visibleTextEditors) {
-            const virtualKey = virtualEditor.document.uri.toString();
-            const entry = virtualEditor.document.uri.scheme === virtualDocumentScheme ? this.entries.get(virtualKey) : undefined;
-            if (!entry) {
-                continue;
+        // The same document may be visible in several editor groups; decorate all of them.
+        const editorsByUri = new Map<string, vscode.TextEditor[]>();
+        for (const editor of vscode.window.visibleTextEditors) {
+            const key = editor.document.uri.toString();
+            const editors = editorsByUri.get(key);
+            if (editors) {
+                editors.push(editor);
             }
-            const sourceEditor = vscode.window.visibleTextEditors.find(
-                candidate => candidate.document.uri.toString() === entry.sourceUri.toString(),
-            );
-            if (!sourceEditor) {
+            else {
+                editorsByUri.set(key, [editor]);
+            }
+        }
+
+        this.highlightedMappings.clear();
+        for (const [virtualKey, virtualEditors] of editorsByUri) {
+            const entry = virtualEditors[0]!.document.uri.scheme === virtualDocumentScheme ? this.entries.get(virtualKey) : undefined;
+            const sourceEditors = entry && editorsByUri.get(entry.sourceUri.toString());
+            if (!entry || !sourceEditors) {
                 continue;
             }
             const { ast } = entry.output;
@@ -681,12 +688,18 @@ class ContentMapperVirtualDocumentProvider implements vscode.FileSystemProvider,
             }
             const highlightedSet = new Set(highlighted);
             const dimmed = highlightAll ? entry.output.spanMap.segments.filter(mapping => !highlightedSet.has(mapping)) : [];
-            const bright = mappingDecorationRanges(sourceEditor.document, virtualEditor.document, highlighted, ast);
-            const dim = mappingDecorationRanges(sourceEditor.document, virtualEditor.document, dimmed, ast);
-            addRanges(rangesFor(sourceEditor), bright.source, 0);
-            addRanges(rangesFor(sourceEditor), dim.source, this.mappingDecorations.length);
-            addRanges(rangesFor(virtualEditor), bright.virtual, 0);
-            addRanges(rangesFor(virtualEditor), dim.virtual, this.mappingDecorations.length);
+            const sourceDocument = sourceEditors[0]!.document;
+            const virtualDocument = virtualEditors[0]!.document;
+            const bright = mappingDecorationRanges(sourceDocument, virtualDocument, highlighted, ast);
+            const dim = mappingDecorationRanges(sourceDocument, virtualDocument, dimmed, ast);
+            for (const sourceEditor of sourceEditors) {
+                addRanges(rangesFor(sourceEditor), bright.source, 0);
+                addRanges(rangesFor(sourceEditor), dim.source, this.mappingDecorations.length);
+            }
+            for (const virtualEditor of virtualEditors) {
+                addRanges(rangesFor(virtualEditor), bright.virtual, 0);
+                addRanges(rangesFor(virtualEditor), dim.virtual, this.mappingDecorations.length);
+            }
         }
 
         for (const editor of this.decoratedEditors) {

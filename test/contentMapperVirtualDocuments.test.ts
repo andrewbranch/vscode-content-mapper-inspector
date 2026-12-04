@@ -103,6 +103,14 @@ test("inspects API segments using endpoint ranges, feature masks, and zero-lengt
     assert.deepEqual([hover?.range?.start.character, hover?.range?.end.character], [12, 15]);
     assert.equal(await hoverAt(15), undefined);
 
+    // The source is split into a second editor group; the active split decorates both copies.
+    const split = sourceEditor(sourceUri, source.document.getText());
+    mockWindow.visibleTextEditors = [source, virtual, split];
+    await select(split, 20);
+    assert.deepEqual(decoratedRanges(split), [[20, 23]]);
+    assert.deepEqual(decoratedRanges(source), [[20, 23]]);
+    assert.deepEqual(decoratedRanges(virtual), [[7, 10]]);
+
     async function select(editor: ReturnType<typeof sourceEditor>, offset: number) {
         editor.selection.active = new vscode.Position(0, offset);
         if (mockWindow.activeTextEditor === editor) {
