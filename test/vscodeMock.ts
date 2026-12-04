@@ -269,7 +269,7 @@ export const window = {
     activeTextEditor: undefined as any,
     visibleTextEditors: [] as any[],
     createOutputChannel: () => { throw new Error("No test output channel configured"); },
-    createTextEditorDecorationType: () => new Disposable(),
+    createTextEditorDecorationType: (options: unknown) => Object.assign(new Disposable(), { options }),
     createTreeView: (id: string, options: { treeDataProvider: unknown }) => {
         mockVscode.treeProviders.set(id, options.treeDataProvider);
         return {

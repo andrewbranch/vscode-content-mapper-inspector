@@ -10,6 +10,8 @@ import {
 
 const virtualDocumentScheme = "typescript-content-mapper-inspector";
 const activeEditorIsContentMappedContext = "typescript.contentMapperInspector.activeEditorIsContentMapped";
+const configurationSection = "typescript.contentMapperInspector";
+const highlightAllMappingsSetting = "highlightAllMappings";
 export const showVirtualDocumentsCommand = "typescript.contentMapperInspector.showVirtualDocuments";
 
 export interface ContentMapperVirtualFilesProvider {
@@ -42,20 +44,19 @@ class ContentMapperVirtualDocumentProvider implements vscode.FileSystemProvider,
     private activeEditorContextVersion = 0;
     private lastContentMappedCheckError: string | undefined;
     // Verbatim (green), Atom (amber), Alias (blue), in the order used by mappingDecorationRanges.
-    private readonly mappingDecorations = [
+    private readonly mappingColors = ["70, 180, 90", "230, 165, 35", "65, 145, 235"];
+    private readonly mappingDecorations = this.mappingColors.map(rgb =>
         vscode.window.createTextEditorDecorationType({
-            backgroundColor: "rgba(70, 180, 90, 0.18)",
-            border: "1px solid rgba(70, 180, 90, 0.8)",
-        }),
+            backgroundColor: `rgba(${rgb}, 0.18)`,
+            border: `1px solid rgba(${rgb}, 0.85)`,
+        })
+    );
+    private readonly dimMappingDecorations = this.mappingColors.map(rgb =>
         vscode.window.createTextEditorDecorationType({
-            backgroundColor: "rgba(230, 165, 35, 0.18)",
-            border: "1px solid rgba(230, 165, 35, 0.85)",
-        }),
-        vscode.window.createTextEditorDecorationType({
-            backgroundColor: "rgba(65, 145, 235, 0.18)",
-            border: "1px solid rgba(65, 145, 235, 0.85)",
-        }),
-    ];
+            backgroundColor: `rgba(${rgb}, 0.1)`,
+            border: `1px dashed rgba(${rgb}, 0.55)`,
+        })
+    );
     private readonly decoratedEditors = new Set<vscode.TextEditor>();
     private readonly highlightedMappings = new Map<string, { readonly mappings: readonly SpanMapSegment[]; readonly ast: AstEnums; }>();
     private readonly diagnosticDirectivesView: DiagnosticDirectivesView;
@@ -77,6 +78,7 @@ class ContentMapperVirtualDocumentProvider implements vscode.FileSystemProvider,
             this.changeEmitter,
             this.diagnosticDirectivesView,
             ...this.mappingDecorations,
+            ...this.dimMappingDecorations,
             vscode.workspace.registerFileSystemProvider(virtualDocumentScheme, this, {
                 isCaseSensitive: true,
                 isReadonly: true,
@@ -137,6 +139,11 @@ class ContentMapperVirtualDocumentProvider implements vscode.FileSystemProvider,
                 }
             }),
             vscode.window.onDidChangeVisibleTextEditors(() => this.scheduleInspection()),
+            vscode.workspace.onDidChangeConfiguration(event => {
+                if (event.affectsConfiguration(`${configurationSection}.${highlightAllMappingsSetting}`)) {
+                    this.scheduleInspection();
+                }
+            }),
             provider.onDidInitializeLanguageServer(() => {
                 this.refreshServerState();
             }),
@@ -591,118 +598,133 @@ class ContentMapperVirtualDocumentProvider implements vscode.FileSystemProvider,
 
     private inspectActiveSelection(): void {
         const editor = vscode.window.activeTextEditor;
-        if (editor) {
-            this.inspectSelection(editor);
-        }
-        else {
-            this.clearInspection();
-        }
+        this.paintMappings(editor ? this.selectedMappings(editor) : new Map());
     }
 
-    private inspectSelection(editor: vscode.TextEditor): void {
+    /** Returns the mappings under the editor's cursor, keyed by virtual document URI. */
+    private selectedMappings(editor: vscode.TextEditor): Map<string, readonly SpanMapSegment[]> {
+        const selected = new Map<string, readonly SpanMapSegment[]>();
         if (editor.document.uri.scheme === virtualDocumentScheme) {
-            this.inspectVirtualSelection(editor);
+            const entry = this.entries.get(editor.document.uri.toString());
+            if (!entry) {
+                return selected;
+            }
+            const offset = editor.document.offsetAt(editor.selection.active);
+            void this.diagnosticDirectivesView.revealVirtualRange(entry.sourceUri, entry.output, offset).catch(error => {
+                this.output.debug(`Could not reveal the selected virtual diagnostic directive: ${String(error)}`);
+            });
+            selected.set(
+                editor.document.uri.toString(),
+                entry.output.spanMap.segments.filter(mapping => containsOffset(mapping.virtualStart, mapping.virtualEnd, offset)),
+            );
+            return selected;
         }
-        else {
-            this.inspectSourceSelection(editor);
-        }
-    }
 
-    private inspectVirtualSelection(virtualEditor: vscode.TextEditor): void {
-        const entry = this.entries.get(virtualEditor.document.uri.toString());
-        if (!entry) {
-            this.clearInspection();
-            return;
-        }
-        const offset = virtualEditor.document.offsetAt(virtualEditor.selection.active);
-        void this.diagnosticDirectivesView.revealVirtualRange(entry.sourceUri, entry.output, offset).catch(error => {
-            this.output.debug(`Could not reveal the selected virtual diagnostic directive: ${String(error)}`);
-        });
-        const sourceEditor = vscode.window.visibleTextEditors.find(
-            candidate => candidate.document.uri.toString() === entry.sourceUri.toString(),
-        );
-        if (!sourceEditor) {
-            this.clearInspection();
-            return;
-        }
-        const mappings = entry.output.spanMap.segments.filter(
-            mapping => containsOffset(mapping.virtualStart, mapping.virtualEnd, offset),
-        );
-        this.clearInspection();
-        this.decorateMappingPair(sourceEditor, virtualEditor, mappings, entry.output.ast);
-    }
-
-    private inspectSourceSelection(sourceEditor: vscode.TextEditor): void {
-        const virtualUris = this.sourceToVirtualUris.get(sourceEditor.document.uri.toString());
+        const virtualUris = this.sourceToVirtualUris.get(editor.document.uri.toString());
         if (!virtualUris) {
-            this.clearInspection();
-            return;
+            return selected;
         }
-        const offset = sourceEditor.document.offsetAt(sourceEditor.selection.active);
-        void this.diagnosticDirectivesView.revealOriginalRange(sourceEditor.document.uri, offset).catch(error => {
+        const offset = editor.document.offsetAt(editor.selection.active);
+        void this.diagnosticDirectivesView.revealOriginalRange(editor.document.uri, offset).catch(error => {
             this.output.debug(`Could not reveal the selected original diagnostic directive: ${String(error)}`);
         });
-        this.clearInspection();
-        // One source offset can map into multiple virtual outputs; merge source highlights across all visible virtual editors.
-        const sourceRanges: vscode.Range[][] = [[], [], []];
+        // One source offset can map into multiple virtual outputs.
         for (const virtualUri of virtualUris) {
             const entry = this.entries.get(virtualUri.toString());
-            const virtualEditor = vscode.window.visibleTextEditors.find(
-                candidate => candidate.document.uri.toString() === virtualUri.toString(),
-            );
-            if (!entry || !virtualEditor) {
-                continue;
+            if (entry) {
+                selected.set(
+                    virtualUri.toString(),
+                    entry.output.spanMap.segments.filter(mapping => containsOffset(mapping.originalStart, mapping.originalEnd, offset)),
+                );
             }
-            const mappings = entry.output.spanMap.segments.filter(
-                mapping => containsOffset(mapping.originalStart, mapping.originalEnd, offset),
-            );
-            if (mappings.length === 0) {
-                continue;
-            }
-            const ranges = mappingDecorationRanges(sourceEditor.document, virtualEditor.document, mappings, entry.output.ast);
-            for (let kind = 0; kind < this.mappingDecorations.length; kind++) {
-                sourceRanges[kind]!.push(...ranges.source[kind]!);
-                virtualEditor.setDecorations(this.mappingDecorations[kind]!, ranges.virtual[kind]!);
-            }
-            this.decoratedEditors.add(virtualEditor);
-            this.highlightedMappings.set(virtualEditor.document.uri.toString(), { mappings, ast: entry.output.ast });
         }
-        for (let kind = 0; kind < this.mappingDecorations.length; kind++) {
-            sourceEditor.setDecorations(this.mappingDecorations[kind]!, sourceRanges[kind]!);
-        }
-        if (sourceRanges.some(ranges => ranges.length !== 0)) {
-            this.decoratedEditors.add(sourceEditor);
-        }
+        return selected;
     }
 
-    private decorateMappingPair(
-        sourceEditor: vscode.TextEditor,
-        virtualEditor: vscode.TextEditor,
-        mappings: readonly SpanMapSegment[],
-        ast: AstEnums,
-    ): void {
-        if (mappings.length === 0) {
-            return;
+    /**
+     * Decorates every visible source/virtual editor pair: selected mappings are highlighted,
+     * and the remaining mappings are dimmed when the highlightAllMappings setting is enabled.
+     */
+    private paintMappings(selected: ReadonlyMap<string, readonly SpanMapSegment[]>): void {
+        const highlightAll = vscode.workspace.getConfiguration(configurationSection).get(highlightAllMappingsSetting, true);
+        const decorationTypes = [...this.mappingDecorations, ...this.dimMappingDecorations];
+        const editorRanges = new Map<vscode.TextEditor, vscode.Range[][]>();
+        const rangesFor = (editor: vscode.TextEditor) => {
+            let ranges = editorRanges.get(editor);
+            if (!ranges) {
+                ranges = decorationTypes.map(() => []);
+                editorRanges.set(editor, ranges);
+            }
+            return ranges;
+        };
+        const addRanges = (target: vscode.Range[][], ranges: readonly vscode.Range[][], start: number) => {
+            ranges.forEach((kindRanges, kind) => {
+                const targetRanges = target[start + kind]!;
+                for (const range of kindRanges) {
+                    targetRanges.push(range);
+                }
+            });
+        };
+
+        // The same document may be visible in several editor groups; decorate all of them.
+        const editorsByUri = new Map<string, vscode.TextEditor[]>();
+        for (const editor of vscode.window.visibleTextEditors) {
+            const key = editor.document.uri.toString();
+            const editors = editorsByUri.get(key);
+            if (editors) {
+                editors.push(editor);
+            }
+            else {
+                editorsByUri.set(key, [editor]);
+            }
         }
 
-        const ranges = mappingDecorationRanges(sourceEditor.document, virtualEditor.document, mappings, ast);
-        for (let kind = 0; kind < this.mappingDecorations.length; kind++) {
-            sourceEditor.setDecorations(this.mappingDecorations[kind]!, ranges.source[kind]!);
-            virtualEditor.setDecorations(this.mappingDecorations[kind]!, ranges.virtual[kind]!);
+        this.highlightedMappings.clear();
+        for (const [virtualKey, virtualEditors] of editorsByUri) {
+            const entry = virtualEditors[0]!.document.uri.scheme === virtualDocumentScheme ? this.entries.get(virtualKey) : undefined;
+            const sourceEditors = entry && editorsByUri.get(entry.sourceUri.toString());
+            if (!entry || !sourceEditors) {
+                continue;
+            }
+            const { ast } = entry.output;
+            const highlighted = selected.get(virtualKey) ?? [];
+            if (highlighted.length !== 0) {
+                this.highlightedMappings.set(virtualKey, { mappings: highlighted, ast });
+            }
+            const highlightedSet = new Set(highlighted);
+            const dimmed = highlightAll ? entry.output.spanMap.segments.filter(mapping => !highlightedSet.has(mapping)) : [];
+            const sourceDocument = sourceEditors[0]!.document;
+            const virtualDocument = virtualEditors[0]!.document;
+            const bright = mappingDecorationRanges(sourceDocument, virtualDocument, highlighted, ast);
+            const dim = mappingDecorationRanges(sourceDocument, virtualDocument, dimmed, ast);
+            for (const sourceEditor of sourceEditors) {
+                addRanges(rangesFor(sourceEditor), bright.source, 0);
+                addRanges(rangesFor(sourceEditor), dim.source, this.mappingDecorations.length);
+            }
+            for (const virtualEditor of virtualEditors) {
+                addRanges(rangesFor(virtualEditor), bright.virtual, 0);
+                addRanges(rangesFor(virtualEditor), dim.virtual, this.mappingDecorations.length);
+            }
         }
-        this.decoratedEditors.add(sourceEditor);
-        this.decoratedEditors.add(virtualEditor);
-        this.highlightedMappings.set(virtualEditor.document.uri.toString(), { mappings, ast });
-    }
 
-    private clearInspection(): void {
         for (const editor of this.decoratedEditors) {
-            for (const decoration of this.mappingDecorations) {
-                editor.setDecorations(decoration, []);
+            if (!editorRanges.has(editor)) {
+                for (const decoration of decorationTypes) {
+                    editor.setDecorations(decoration, []);
+                }
             }
         }
         this.decoratedEditors.clear();
-        this.highlightedMappings.clear();
+        for (const [editor, ranges] of editorRanges) {
+            decorationTypes.forEach((decoration, index) => editor.setDecorations(decoration, ranges[index]!));
+            if (ranges.some(kindRanges => kindRanges.length !== 0)) {
+                this.decoratedEditors.add(editor);
+            }
+        }
+    }
+
+    private clearInspection(): void {
+        this.paintMappings(new Map());
     }
 
     private provideMappingHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
@@ -722,9 +744,13 @@ class ContentMapperVirtualDocumentProvider implements vscode.FileSystemProvider,
             if (index !== 0) {
                 contents.appendMarkdown("\n\n---\n\n");
             }
-            contents.appendMarkdown(`**${vscode.l10n.t("Span kind: {0}", mappingKindName(mapping.kind, highlighted.ast))}**`);
+            contents.appendMarkdown(`**${vscode.l10n.t("Span kind: {0}", `${mappingKindName(mapping.kind, highlighted.ast)} (${mapping.kind})`)}**`);
             const features = featureNames(mapping.features, highlighted.ast);
-            contents.appendMarkdown(`\n\n${vscode.l10n.t("Features: {0}", features.join(", ") || vscode.l10n.t("None"))}`);
+            const mask = mapping.features ?? highlighted.ast.SpanMapFeature.All;
+            contents.appendMarkdown(`\n\n${vscode.l10n.t("Features ({0}):", mask)}`);
+            contents.appendMarkdown(features.length === 0
+                ? ` ${vscode.l10n.t("None")}`
+                : "\n\n" + features.map(feature => `- ${feature}`).join("\n"));
         });
         const first = mappings[0]!;
         return new vscode.Hover(contents, rangeFromOffsets(document, first.virtualStart, first.virtualEnd));
@@ -783,7 +809,7 @@ function mappingKindName(kind: SpanMapSegment["kind"], { SpanMapKind }: AstEnums
         case SpanMapKind.Alias:
             return vscode.l10n.t("Alias");
         default:
-            return vscode.l10n.t("Unknown ({0})", kind);
+            return vscode.l10n.t("Unknown");
     }
 }
 
@@ -813,7 +839,7 @@ function featureNames(features: SpanMapSegment["features"], { SpanMapFeature }: 
     // An omitted feature mask enables all features; an explicit 0 enables none.
     return featureLabels
         .filter(feature => ((features ?? SpanMapFeature.All) & feature.mask) !== 0)
-        .map(feature => feature.label());
+        .map(feature => `${feature.label()} (${feature.mask})`);
 }
 
 function virtualUriForOutput(sourceUri: vscode.Uri, output: MappedOutput): vscode.Uri {
