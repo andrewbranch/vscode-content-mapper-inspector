@@ -23,7 +23,9 @@ Place the cursor on a mapped range in either the source file or a virtual docume
 - **Amber** — Atom
 - **Blue** — Alias
 
-Hover a highlighted span in the virtual document to see its span kind and enabled language-service features.
+All other mappings in visible source/virtual document pairs are shown with dimmed highlights. Disable `typescript.contentMapperInspector.highlightAllMappings` to show only the mappings at the cursor.
+
+Hover a highlighted span in the virtual document to see its span kind and enabled language-service features, along with their numeric values.
 
 ### Inspect diagnostic directives
 

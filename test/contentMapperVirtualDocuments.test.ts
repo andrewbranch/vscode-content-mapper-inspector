@@ -55,6 +55,9 @@ test("inspects API segments using endpoint ranges, feature masks, and zero-lengt
     await select(source, 10);
     assert.deepEqual(decoratedRanges(source), [[10, 14]]);
     assert.deepEqual(decoratedRanges(virtual), [[3, 7]]);
+    // Unselected mappings are dimmed, skipping empty sides.
+    assert.deepEqual(decoratedRanges(source, "dashed"), [[20, 23], [25, 28]]);
+    assert.deepEqual(decoratedRanges(virtual, "dashed"), [[7, 10], [12, 15]]);
     let hover = await hoverAt(3);
     assert.deepEqual([hover?.range?.start.character, hover?.range?.end.character], [3, 7]);
     assert.match(hoverText(hover), /Verbatim/);
@@ -64,6 +67,13 @@ test("inspects API segments using endpoint ranges, feature masks, and zero-lengt
     await select(source, 14);
     assert.deepEqual(decoratedRanges(source), []);
     assert.deepEqual(decoratedRanges(virtual), []);
+    assert.deepEqual(decoratedRanges(virtual, "dashed"), [[3, 7], [7, 10], [12, 15]]);
+
+    mockVscode.configuration.set("typescript.contentMapperInspector.highlightAllMappings", false);
+    mockVscode.fireConfiguration("typescript.contentMapperInspector.highlightAllMappings");
+    await tick();
+    assert.deepEqual(decoratedRanges(source, "dashed"), []);
+    assert.deepEqual(decoratedRanges(virtual, "dashed"), []);
     assert.equal(await hoverAt(6), undefined);
 
     await select(virtual, 7);
@@ -71,8 +81,8 @@ test("inspects API segments using endpoint ranges, feature masks, and zero-lengt
     assert.deepEqual(decoratedRanges(virtual), [[7, 10]]);
     hover = await hoverAt(9);
     assert.deepEqual([hover?.range?.start.character, hover?.range?.end.character], [7, 10]);
-    assert.match(hoverText(hover), /Atom/);
-    assert.match(hoverText(hover), /Features: Hover/);
+    assert.match(hoverText(hover), new RegExp(`Atom \\(${SpanMapKind.Atom}\\)`));
+    assert.match(hoverText(hover), new RegExp(`Features \\(${SpanMapFeature.Hover}\\):\n\n- Hover \\(${SpanMapFeature.Hover}\\)$`));
     assert.doesNotMatch(hoverText(hover), /CodeLens|Signature Help/);
 
     // Zero-length virtual span: highlights the non-empty source range and still hovers at offset 10.
@@ -82,7 +92,7 @@ test("inspects API segments using endpoint ranges, feature masks, and zero-lengt
     hover = await hoverAt(10);
     assert.equal(hover?.range?.isEmpty, true);
     assert.match(hoverText(hover), /Alias/);
-    assert.match(hoverText(hover), /Features: None/);
+    assert.match(hoverText(hover), /Features \(0\): None/);
     assert.equal(await hoverAt(11), undefined);
 
     // Zero-length source span: highlights only the virtual range.
@@ -214,8 +224,8 @@ test("uses the output SDK enums for language, extension, mapping colors and hove
         isCancellationRequested: false,
         onCancellationRequested: new vscode.EventEmitter<void>().event,
     });
-    assert.match(hoverText(hover), /Span kind: Verbatim/);
-    assert.match(hoverText(hover), /Features: Hover/);
+    assert.match(hoverText(hover), /Span kind: Verbatim \(10\)/);
+    assert.match(hoverText(hover), /- Hover \(1048576\)/);
 });
 
 test("ignores an older overlapping refresh response", async t => {
@@ -521,8 +531,10 @@ function textDocument(uri: vscode.Uri, text: string): vscode.TextDocument {
     };
 }
 
-function decoratedRanges(editor: ReturnType<typeof sourceEditor>) {
-    return [...editor.decorations.values()].flatMap(ranges => ranges.map(range => [range.start.character, range.end.character]));
+function decoratedRanges(editor: ReturnType<typeof sourceEditor>, style: "solid" | "dashed" = "solid") {
+    return [...editor.decorations]
+        .filter(([decoration]) => (decoration as unknown as { options: vscode.DecorationRenderOptions; }).options.border?.startsWith(`1px ${style}`))
+        .flatMap(([, ranges]) => ranges.map(range => [range.start.character, range.end.character]));
 }
 
 function hoverText(hover: vscode.Hover | null | undefined): string {

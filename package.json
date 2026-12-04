@@ -28,6 +28,16 @@
         "onFileSystem:typescript-content-mapper-inspector"
     ],
     "contributes": {
+        "configuration": {
+            "title": "TypeScript Content Mapper Inspector",
+            "properties": {
+                "typescript.contentMapperInspector.highlightAllMappings": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Show all span mappings as dimmed highlights in visible source and virtual documents, in addition to highlighting the mappings at the cursor."
+                }
+            }
+        },
         "commands": [
             {
                 "command": "typescript.contentMapperInspector.showVirtualDocuments",
