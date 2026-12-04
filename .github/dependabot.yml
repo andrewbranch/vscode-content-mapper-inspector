@@ -4,13 +4,21 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    cooldown:
-      default-days: 21
+    open-pull-requests-limit: 0
+    groups:
+      github-actions-security:
+        applies-to: security-updates
+        patterns:
+          - '*'
   - package-ecosystem: npm
     directories:
       - /
       - /.github/release-tools
     schedule:
       interval: weekly
-    cooldown:
-      default-days: 21
+    open-pull-requests-limit: 0
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns:
+          - '*'
