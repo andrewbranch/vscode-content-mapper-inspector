@@ -1,0 +1,79 @@
+{
+    "name": "vscode-content-mapper-inspector",
+    "displayName": "TypeScript Content Mapper Inspector",
+    "publisher": "andrewbranch",
+    "description": "Inspect TypeScript content mapper virtual documents and span mappings",
+    "version": "0.0.1",
+    "license": "MIT",
+    "private": true,
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/andrewbranch/vscode-content-mapper-inspector.git"
+    },
+    "type": "module",
+    "main": "./dist/src/extension.js",
+    "engines": {
+        "vscode": "^1.100.0"
+    },
+    "extensionKind": [
+        "workspace"
+    ],
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": false
+        }
+    },
+    "activationEvents": [
+        "onStartupFinished",
+        "onFileSystem:typescript-content-mapper-inspector"
+    ],
+    "contributes": {
+        "commands": [
+            {
+                "command": "typescript.contentMapperInspector.showVirtualDocuments",
+                "title": "Show Virtual Documents",
+                "category": "TypeScript Content Mapper"
+            }
+        ],
+        "views": {
+            "explorer": [
+                {
+                    "id": "typescript.contentMapperInspector.diagnosticDirectives",
+                    "name": "Diagnostic Directives",
+                    "icon": "$(comment)",
+                    "when": "typescript.contentMapperInspector.activeEditorIsContentMapped"
+                }
+            ]
+        },
+        "menus": {
+            "commandPalette": [
+                {
+                    "command": "typescript.contentMapperInspector.showVirtualDocuments",
+                    "when": "typescript.contentMapperInspector.activeEditorIsContentMapped && resourceScheme != typescript-content-mapper-inspector"
+                }
+            ],
+            "editor/title/context": [
+                {
+                    "command": "typescript.contentMapperInspector.showVirtualDocuments",
+                    "when": "typescript.contentMapperInspector.activeEditorIsContentMapped && resourceScheme != typescript-content-mapper-inspector",
+                    "group": "navigation@1.5"
+                }
+            ]
+        }
+    },
+    "scripts": {
+        "clean": "rm -rf dist",
+        "build": "tsc -p .",
+        "check": "tsc -p . --noEmit",
+        "test": "npm run build && node --import ./dist/test/registerVscodeMock.js --test dist/test/*.test.js",
+        "vscode:prepublish": "npm run clean && npm test",
+        "package": "vsce package",
+        "publish": "vsce publish"
+    },
+    "devDependencies": {
+        "@types/node": "^24.0.0",
+        "@types/vscode": "^1.100.0",
+        "@vscode/vsce": "^4.1.1",
+        "typescript": "next"
+    }
+}
