@@ -2,6 +2,7 @@
 .vscode/**
 .gitignore
 images/**
+!images/icon.png
 src/**
 test/**
 node_modules/**

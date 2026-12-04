@@ -3,6 +3,7 @@
     "displayName": "TypeScript Content Mapper Inspector",
     "publisher": "andrewbranch",
     "description": "Inspect TypeScript content mapper virtual documents and span mappings",
+    "icon": "images/icon.png",
     "version": "1.0.0",
     "license": "MIT",
     "private": true,
