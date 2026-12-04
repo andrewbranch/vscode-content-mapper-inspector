@@ -1,5 +1,11 @@
 # vscode-content-mapper-inspector
 
+## 1.0.1
+
+### Patch Changes
+
+- 35836ad: Add an extension icon.
+
 ## 1.0.0
 
 ### Major Changes
